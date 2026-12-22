@@ -149,11 +149,23 @@ io.on('connection', socket => {
       tojiSharpened: !!state.tojiSharpened,
       tojiKnifeAmmo: Number.isFinite(state.tojiKnifeAmmo) ? Math.max(0, Math.min(20, state.tojiKnifeAmmo)) : 0
     };
+    safe.div = !!state.div;
+    safe.lock = !!state.lock;
+    safe.tx = Number.isFinite(state.tx) ? state.tx : 0;
+    safe.ty = Number.isFinite(state.ty) ? state.ty : 0;
     safe.at = Number.isFinite(state.at) ? Math.max(0, Math.min(200, state.at)) : 0;
     safe.af = state.af === -1 ? -1 : 1;
     const player = room.players.get(socket.id);
     if (player) player.state = safe;
     socket.to(room.code).volatile.emit('player:state', { id: socket.id, ...safe });
+  });
+
+  // Repassa os efeitos visuais aos outros jogadores da sala.
+  socket.on('fx', list => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room || !room.started || !Array.isArray(list) || list.length > 60) return;
+    if (JSON.stringify(list).length > 20000 || !list.every(e => Array.isArray(e) && typeof e[0] === 'string')) return;
+    socket.to(room.code).volatile.emit('fx', list);
   });
 
   socket.on('room:leave', (_data, reply = () => {}) => {
