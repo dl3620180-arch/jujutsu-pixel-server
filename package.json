@@ -1,13 +1,8 @@
 {
   "name": "jujutsu-pixel-multiplayer-server",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Servidor multiplayer para Jujutsu Pixel",
   "main": "server.js",
   "scripts": { "start": "node server.js" },
-  "engines": { "node": ">=18" },
-  "dependencies": {
-    "express": "^4.21.2",
-    "socket.io": "^4.8.1"
-  }
+  "dependencies": { "express": "^4.21.2", "socket.io": "^4.8.1" }
 }
