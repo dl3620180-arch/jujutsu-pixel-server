@@ -23,6 +23,23 @@ const makeCode = () => {
   while (rooms.has(code));
   return code;
 };
+// damage: dano; reach: distância máxima; wait: intervalo mínimo (ms); force: empurrão
+const MOVES = {
+  punch: { damage: 7, reach: 260, wait: 250, force: 6 },
+  uppercut: { damage: 7, reach: 260, wait: 250, force: 4, up: 8 },
+  kick: { damage: 10, reach: 330, wait: 400, force: 8 },
+  downkick: { damage: 10, reach: 330, wait: 400, force: 10 },
+  chargedpunch: { damage: 12, reach: 280, wait: 350, force: 11 },
+  tojiPowerPunch: { damage: 19, reach: 450, wait: 450, force: 15 },
+  tojiStaff: { damage: 15, reach: 950, wait: 900, force: 14 },
+  tojiSlam: { damage: 10, reach: 600, wait: 500, force: 9, up: 5 },
+  tojiThrow: { damage: 18, reach: 800, wait: 500, force: 12 },
+  barrage: { damage: 1, reach: 360, wait: 1500, force: 2 },
+  bullet: { damage: 9, reach: 1300, wait: 80, force: 6 }
+};
+const newPlayer = (id, name) => ({ id, name, hp: 100, safeUntil: 0, state: null, hits: new Map() });
+const spawnFor = (room, id) => 240 + Math.max(0, [...room.players.keys()].indexOf(id)) * 190;
+const sendHealth = room => io.to(room.code).emit('combat:update', { players: [...room.players.values()].map(p => ({ id: p.id, hp: p.hp })) });
 const publicPlayers = room => [...room.players.values()].map(p => ({ id: p.id, name: p.name }));
 function sendRoom(room) {
   io.to(room.code).emit('room:update', { code: room.code, players: publicPlayers(room), count: room.players.size, maxPlayers: MAX_PLAYERS });
@@ -47,7 +64,7 @@ io.on('connection', socket => {
     leaveRoom(socket);
     const code = makeCode();
     const room = { code, players: new Map(), started: false };
-    room.players.set(socket.id, { id: socket.id, name: cleanName(name, 1) });
+    room.players.set(socket.id, newPlayer(socket.id, cleanName(name, 1)));
     rooms.set(code, room);
     socket.join(code);
     socket.data.roomCode = code;
@@ -59,14 +76,18 @@ io.on('connection', socket => {
     code = String(code || '').trim().toUpperCase();
     const room = rooms.get(code);
     if (!room) return reply({ ok: false, error: 'Sala não encontrada. Confira o código.' });
-    if (room.started) return reply({ ok: false, error: 'Essa partida já começou.' });
     if (room.players.size >= MAX_PLAYERS) return reply({ ok: false, error: 'A sala está cheia.' });
     leaveRoom(socket);
-    room.players.set(socket.id, { id: socket.id, name: cleanName(name, room.players.size + 1) });
+    room.players.set(socket.id, newPlayer(socket.id, cleanName(name, room.players.size + 1)));
     socket.join(code);
     socket.data.roomCode = code;
     reply({ ok: true, code, players: publicPlayers(room), count: room.players.size, maxPlayers: MAX_PLAYERS });
     sendRoom(room);
+    // Partida em andamento: o novo jogador entra direto.
+    if (room.started) {
+      socket.emit('game:started', { spawnX: spawnFor(room, socket.id) });
+      sendHealth(room);
+    }
   });
 
   socket.on('game:start', (_data, reply = () => {}) => {
@@ -78,7 +99,38 @@ io.on('connection', socket => {
       // Cada participante nasce em um ponto separado para não sobrepor os sprites.
       io.to(id).emit('game:started', { spawnX: 240 + index * 190 });
     });
+    sendHealth(room);
     reply({ ok: true });
+  });
+
+  socket.on('combat:hit', data => {
+    const room = rooms.get(socket.data.roomCode);
+    if (!room || !room.started || !data) return;
+    const me = room.players.get(socket.id);
+    const target = room.players.get(data.target);
+    const move = Object.hasOwn(MOVES, data.move) ? MOVES[data.move] : null;
+    if (!move || !me || !target || me === target || !me.state || !target.state) return;
+    const now = Date.now();
+    if (me.hp <= 0 || target.hp <= 0 || now < target.safeUntil) return;
+    if (Math.abs(me.state.x - target.state.x) > move.reach) return;
+    const i = Number.isInteger(data.i) && data.i >= 0 && data.i < 19 ? data.i : 0;
+    const key = `${data.move}:${i}:${data.target}`;
+    if (now - (me.hits.get(key) || 0) < move.wait) return;
+    me.hits.set(key, now);
+    const finisher = data.move === 'barrage' && i === 18;
+    target.hp = Math.max(0, target.hp - (finisher ? 4 : move.damage));
+    io.to(data.target).emit('combat:knock', { dir: data.dir === -1 ? -1 : 1, force: finisher ? 13 : move.force, up: move.up || 0 });
+    sendHealth(room);
+    if (target.hp === 0) {
+      io.to(data.target).emit('combat:defeated');
+      setTimeout(() => {
+        if (room.players.get(data.target) !== target) return;
+        target.hp = 100;
+        target.safeUntil = Date.now() + 1500;
+        io.to(data.target).emit('combat:respawn', { spawnX: spawnFor(room, data.target) });
+        sendHealth(room);
+      }, 2000);
+    }
   });
 
   socket.on('player:state', state => {
@@ -97,6 +149,10 @@ io.on('connection', socket => {
       tojiSharpened: !!state.tojiSharpened,
       tojiKnifeAmmo: Number.isFinite(state.tojiKnifeAmmo) ? Math.max(0, Math.min(20, state.tojiKnifeAmmo)) : 0
     };
+    safe.at = Number.isFinite(state.at) ? Math.max(0, Math.min(200, state.at)) : 0;
+    safe.af = state.af === -1 ? -1 : 1;
+    const player = room.players.get(socket.id);
+    if (player) player.state = safe;
     socket.to(room.code).volatile.emit('player:state', { id: socket.id, ...safe });
   });
 
