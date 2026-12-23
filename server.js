@@ -10,7 +10,7 @@ app.get('/health', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: ['https://dl3620180-arch.github.io', 'http://localhost:3000', 'http://127.0.0.1:5500'],
+    origin: ['https://dl3620180-arch.github.io', 'https://kaleidoscopic-medovik-e3d8b7.netlify.app', 'http://localhost:3000', 'http://127.0.0.1:5500'],
     methods: ['GET', 'POST']
   }
 });
@@ -24,14 +24,21 @@ const makeCode = () => {
   return code;
 };
 // damage: dano; reach: distância máxima; wait: intervalo mínimo (ms); force: empurrão
+// up: lançamento para cima; stun: prende o alvo (ms); slip: alvo desliza (ms)
 const MOVES = {
   punch: { damage: 7, reach: 260, wait: 250, force: 6 },
   uppercut: { damage: 7, reach: 260, wait: 250, force: 4, up: 8 },
   kick: { damage: 10, reach: 330, wait: 400, force: 8 },
   downkick: { damage: 10, reach: 330, wait: 400, force: 10 },
   chargedpunch: { damage: 12, reach: 280, wait: 350, force: 11 },
-  tojiPowerPunch: { damage: 19, reach: 450, wait: 450, force: 15 },
-  tojiStaff: { damage: 15, reach: 950, wait: 900, force: 14 },
+  tojiPowerPunch: { damage: 19, reach: 450, wait: 450, force: 20, up: 10 },
+  tojiStaff: { damage: 15, reach: 950, wait: 900, force: 22 },
+  tojiRun: { damage: 18, reach: 450, wait: 900, force: 24, up: 4 },
+  tojiSlamBig: { damage: 40, reach: 600, wait: 1500, force: 4, up: 14 },
+  kokusenSolta: { damage: 0, reach: 1500, wait: 500, force: 0 },
+  kokusenGrab: { damage: 0, reach: 800, wait: 5000, force: 0, stun: 2500 },
+  kokusen: { damage: 5, reach: 500, wait: 300, force: 0, stun: 2500 },
+  kokusenFinal: { damage: 80, reach: 500, wait: 5000, force: 14, up: 12, slip: 3000 },
   tojiSlam: { damage: 10, reach: 600, wait: 500, force: 9, up: 5 },
   tojiThrow: { damage: 18, reach: 800, wait: 500, force: 12 },
   barrage: { damage: 1, reach: 360, wait: 1500, force: 2 },
@@ -119,7 +126,7 @@ io.on('connection', socket => {
     me.hits.set(key, now);
     const finisher = data.move === 'barrage' && i === 18;
     target.hp = Math.max(0, target.hp - (finisher ? 4 : move.damage));
-    io.to(data.target).emit('combat:knock', { dir: data.dir === -1 ? -1 : 1, force: finisher ? 13 : move.force, up: move.up || 0 });
+    io.to(data.target).emit('combat:knock', { dir: data.dir === -1 ? -1 : 1, force: finisher ? 13 : move.force, up: move.up || 0, stun: move.stun || 0, slip: move.slip || 0 });
     sendHealth(room);
     if (target.hp === 0) {
       io.to(data.target).emit('combat:defeated');

@@ -1,6 +1,6 @@
 {
   "name": "jujutsu-pixel-multiplayer-server",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "main": "server.js",
   "scripts": { "start": "node server.js" },
