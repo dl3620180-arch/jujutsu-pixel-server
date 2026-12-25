@@ -42,6 +42,8 @@ const MOVES = {
   tojiSlam: { damage: 10, reach: 600, wait: 500, force: 9, up: 5 },
   tojiThrow: { damage: 18, reach: 800, wait: 500, force: 12 },
   barrage: { damage: 1, reach: 360, wait: 1500, force: 2 },
+  megaFuga: { damage: 99, reach: 100000, wait: 20000, force: 24, up: 14 },
+  especial: { damage: 0, reach: 100000, wait: 60, force: 0 },
   bullet: { damage: 9, reach: 1300, wait: 80, force: 6 }
 };
 const newPlayer = (id, name) => ({ id, name, hp: 100, safeUntil: 0, state: null, hits: new Map() });
@@ -125,8 +127,11 @@ io.on('connection', socket => {
     if (now - (me.hits.get(key) || 0) < move.wait) return;
     me.hits.set(key, now);
     const finisher = data.move === 'barrage' && i === 18;
-    target.hp = Math.max(0, target.hp - (finisher ? 4 : move.damage));
-    io.to(data.target).emit('combat:knock', { dir: data.dir === -1 ? -1 : 1, force: finisher ? 13 : move.force, up: move.up || 0, stun: move.stun || 0, slip: move.slip || 0 });
+    // Habilidades especiais informam o próprio dano (limitado a 99).
+    const custom = data.move === 'especial';
+    const damage = custom ? Math.max(0, Math.min(99, Number(data.damage) || 0)) : move.damage;
+    target.hp = Math.max(0, target.hp - (finisher ? 4 : damage));
+    io.to(data.target).emit('combat:knock', { dir: data.dir === -1 ? -1 : 1, force: finisher ? 13 : custom ? (damage >= 20 ? 14 : damage >= 8 ? 6 : 0) : move.force, up: custom && damage >= 30 ? 8 : move.up || 0, stun: move.stun || 0, slip: move.slip || 0 });
     sendHealth(room);
     if (target.hp === 0) {
       io.to(data.target).emit('combat:defeated');
@@ -147,7 +152,7 @@ io.on('connection', socket => {
       x: Number.isFinite(state.x) ? Math.max(-100000, Math.min(100000, state.x)) : 0,
       y: Number.isFinite(state.y) ? Math.max(-10000, Math.min(10000, state.y)) : 0,
       facing: state.facing === -1 ? -1 : 1,
-      character: state.character === 'toji' ? 'toji' : 'divergent',
+      character: ['toji', 'gojo', 'sukuna'].includes(state.character) ? state.character : 'divergent',
       action: typeof state.action === 'string' ? state.action.slice(0, 24) : 'idle',
       vx: Number.isFinite(state.vx) ? Math.max(-40, Math.min(40, state.vx)) : 0,
       walkTime: Number.isFinite(state.walkTime) ? state.walkTime : 0,
@@ -156,6 +161,9 @@ io.on('connection', socket => {
       tojiSharpened: !!state.tojiSharpened,
       tojiKnifeAmmo: Number.isFinite(state.tojiKnifeAmmo) ? Math.max(0, Math.min(20, state.tojiKnifeAmmo)) : 0
     };
+    safe.as = typeof state.as === 'string' ? state.as.slice(0, 24) : '';
+    safe.ha = Number.isFinite(state.ha) ? state.ha : undefined;
+    safe.sa = Number.isFinite(state.sa) ? state.sa : undefined;
     safe.div = !!state.div;
     safe.lock = !!state.lock;
     safe.tx = Number.isFinite(state.tx) ? state.tx : 0;
@@ -171,8 +179,10 @@ io.on('connection', socket => {
   socket.on('fx', list => {
     const room = rooms.get(socket.data.roomCode);
     if (!room || !room.started || !Array.isArray(list) || list.length > 60) return;
-    if (JSON.stringify(list).length > 20000 || !list.every(e => Array.isArray(e) && typeof e[0] === 'string')) return;
-    socket.to(room.code).volatile.emit('fx', list);
+    if (JSON.stringify(list).length > 70000 || !list.every(e => Array.isArray(e) && typeof e[0] === 'string')) return;
+    // Só os quadros contínuos podem ser descartados; cutscenes sempre chegam.
+    const out = list.every(e => e[0] === 'gojoVis') ? socket.to(room.code).volatile : socket.to(room.code);
+    out.emit('fx', list);
   });
 
   socket.on('room:leave', (_data, reply = () => {}) => {
